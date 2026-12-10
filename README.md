@@ -92,10 +92,11 @@ the index. If an error occurs, check `rclone_upload.log`: some files in the
 current folder may have been uploaded but not indexed, and will be submitted
 again on retry.
 
-If rclone reports an `invalid_grant` token error, the script offers to reconnect
-the configured remote. Enter `YES` to run `rclone config reconnect` and follow
-the authorization prompts. After reconnecting, run the script again to review
-and confirm the upload; it is not retried automatically.
+If rclone reports an `invalid_grant` token error or
+`Authentication session is not defined`, the script offers to reconnect the
+configured remote. Enter `YES` to run `rclone config reconnect` and follow the
+authorization prompts. After reconnecting, run the script again to review and
+confirm the upload; it is not retried automatically.
 
 The index `google_photos_index.sqlite3` and log `rclone_upload.log` are stored
 next to the script. Keep the index: it records what has already been accounted

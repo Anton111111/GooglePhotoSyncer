@@ -170,6 +170,13 @@ def checked_hash(path: Path, st) -> str:
     return digest
 
 
+def is_authentication_error(log_bytes: bytes) -> bool:
+    text = log_bytes.lower()
+    return (
+        b"couldn't fetch token" in text and b"invalid_grant" in text
+    ) or b"authentication session is not defined" in text
+
+
 def make_initial_baseline(db, roots: list[Path]):
     files = [(root, path, st) for root in roots for path, st in iter_media_files([root])]
     print(f"\nNo existing baseline was found. Found {len(files)} supported files in:")
@@ -278,19 +285,16 @@ def upload_candidates(db, roots: list[Path], candidates, rclone_exe: str):
                 log.seek(0, os.SEEK_END)
                 log_start = log.tell()
                 result = subprocess.run(command, check=False)
-                invalid_grant = False
+                auth_error = False
                 if result.returncode != 0:
                     log.seek(log_start)
-                    invalid_grant = any(
-                        b"couldn't fetch token" in line and b"invalid_grant" in line
-                        for line in log
-                    )
+                    auth_error = is_authentication_error(log.read())
             if result.returncode != 0:
                 print(f"Rclone returned error code {result.returncode}.")
                 print("This folder's files were not indexed; check the log before retrying.")
                 print("Some files may already have uploaded and could be submitted again.")
-                if invalid_grant:
-                    print("\nGoogle authorization failed (invalid_grant).")
+                if auth_error:
+                    print("\nGoogle authorization failed or expired.")
                     answer = input("Reconnect rclone now? Type YES: ").strip()
                     if answer == "YES":
                         reconnect = subprocess.run(
