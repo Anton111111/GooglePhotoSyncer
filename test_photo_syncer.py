@@ -19,6 +19,9 @@ class SyncTests(unittest.TestCase):
         with patch.object(syncer, "DB_PATH", base / "index.sqlite3"):
             self.db = syncer.connect_db()
         self.addCleanup(self.db.close)
+        log_patch = patch.object(syncer, "LOG_PATH", base / "rclone.log")
+        log_patch.start()
+        self.addCleanup(log_patch.stop)
 
     def baseline(self):
         with patch("builtins.input", return_value="BASELINE"):
@@ -86,6 +89,50 @@ class SyncTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 syncer.upload_candidates(self.db, self.roots, candidates, "rclone")
             run.assert_not_called()
+
+    def test_invalid_grant_offers_reconnect_without_retrying_upload(self):
+        self.baseline()
+        (self.roots[0] / "new.jpg").write_bytes(b"new")
+        candidates, _, _ = syncer.find_candidates(self.db, self.roots)
+        for answer, reconnect_code in (("YES", 0), ("YES", 2), ("NO", None)):
+            with self.subTest(answer=answer, reconnect_code=reconnect_code):
+                commands = []
+
+                def fake_run(command, check):
+                    commands.append(command)
+                    if command[1] == "copy":
+                        with syncer.LOG_PATH.open("ab") as log:
+                            log.write(b"ERROR: couldn't fetch token: invalid_grant\n")
+                        return subprocess.CompletedProcess(command, 1)
+                    return subprocess.CompletedProcess(command, reconnect_code)
+
+                with patch("builtins.input", side_effect=["YES", answer]), \
+                     patch.object(syncer.subprocess, "run", side_effect=fake_run):
+                    with self.assertRaises(SystemExit) as exc:
+                        syncer.upload_candidates(self.db, self.roots, candidates, "rclone")
+                self.assertEqual(exc.exception.code, 1)
+                self.assertEqual(len(commands), 2 if answer == "YES" else 1)
+                if answer == "YES":
+                    self.assertEqual(commands[1], ["rclone", "config", "reconnect", f"{syncer.REMOTE}:"])
+                self.assertEqual(self.db.execute("SELECT COUNT(*) FROM files").fetchone()[0], 0)
+
+    def test_old_auth_error_does_not_trigger_reconnect(self):
+        self.baseline()
+        (self.roots[0] / "new.jpg").write_bytes(b"new")
+        candidates, _, _ = syncer.find_candidates(self.db, self.roots)
+        syncer.LOG_PATH.write_bytes(b"ERROR: couldn't fetch token: invalid_grant\n")
+
+        def fake_run(command, check):
+            with syncer.LOG_PATH.open("ab") as log:
+                log.write(b"ERROR: disk full\n")
+            return subprocess.CompletedProcess(command, 1)
+
+        with patch("builtins.input", side_effect=["YES"]) as prompt, \
+             patch.object(syncer.subprocess, "run", side_effect=fake_run) as run:
+            with self.assertRaises(SystemExit):
+                syncer.upload_candidates(self.db, self.roots, candidates, "rclone")
+        self.assertEqual(prompt.call_count, 1)
+        self.assertEqual(run.call_count, 1)
 
     def test_duplicates_changed_files_and_cancelled_upload(self):
         original = self.roots[0] / "old.jpg"

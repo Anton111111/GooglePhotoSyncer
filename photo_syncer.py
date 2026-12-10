@@ -274,11 +274,33 @@ def upload_candidates(db, roots: list[Path], candidates, rclone_exe: str):
                 "--log-level", "INFO", "--progress",
             ]
             print(f"\nStarting rclone for {root}...\n")
-            result = subprocess.run(command, check=False)
+            with LOG_PATH.open("a+b") as log:
+                log.seek(0, os.SEEK_END)
+                log_start = log.tell()
+                result = subprocess.run(command, check=False)
+                invalid_grant = False
+                if result.returncode != 0:
+                    log.seek(log_start)
+                    invalid_grant = any(
+                        b"couldn't fetch token" in line and b"invalid_grant" in line
+                        for line in log
+                    )
             if result.returncode != 0:
                 print(f"Rclone returned error code {result.returncode}.")
                 print("This folder's files were not indexed; check the log before retrying.")
                 print("Some files may already have uploaded and could be submitted again.")
+                if invalid_grant:
+                    print("\nGoogle authorization failed (invalid_grant).")
+                    answer = input("Reconnect rclone now? Type YES: ").strip()
+                    if answer == "YES":
+                        reconnect = subprocess.run(
+                            [rclone_exe, "config", "reconnect", f"{REMOTE}:"],
+                            check=False,
+                        )
+                        if reconnect.returncode == 0:
+                            print("Reconnection completed. Run the script again to review and retry the upload.")
+                        else:
+                            print(f"Rclone reconnect failed with error code {reconnect.returncode}.")
                 raise SystemExit(result.returncode)
             with db:
                 db.executemany(

@@ -92,6 +92,11 @@ the index. If an error occurs, check `rclone_upload.log`: some files in the
 current folder may have been uploaded but not indexed, and will be submitted
 again on retry.
 
+If rclone reports an `invalid_grant` token error, the script offers to reconnect
+the configured remote. Enter `YES` to run `rclone config reconnect` and follow
+the authorization prompts. After reconnecting, run the script again to review
+and confirm the upload; it is not retried automatically.
+
 The index `google_photos_index.sqlite3` and log `rclone_upload.log` are stored
 next to the script. Keep the index: it records what has already been accounted
 for. After the initial baseline, the script refuses to work with a different
@@ -102,3 +107,42 @@ index and carefully confirm its initial baseline.
 A missing INI file or parameters, an empty folder list, or an inaccessible
 folder or rclone executable will cause an error; check the configuration and
 try again.
+
+## Troubleshooting
+
+### Authorization fails to bind to port 53682 on Windows
+
+If reconnecting fails with `failed to start auth webserver` and a socket access
+permissions error for `127.0.0.1:53682`, Windows may have reserved the port even
+when no process is listening. Check the excluded ranges:
+
+```powershell
+netsh interface ipv4 show excludedportrange protocol=tcp
+```
+
+If port `53682` falls within an excluded range, temporarily stopping WinNAT
+may release it. This workaround has resolved the issue on Windows.
+
+**Warning:** stopping WinNAT can interrupt networking for Docker, WSL, virtual
+machines, and other NAT-dependent applications. Finish their work first.
+Open **PowerShell as Administrator**, then run:
+
+```powershell
+Stop-Service -Name WinNat -ErrorAction Stop
+try {
+    & "C:\rclone\rclone.exe" config reconnect GooglePhoto:
+}
+finally {
+    Start-Service -Name WinNat -ErrorAction Stop
+}
+```
+
+Replace the executable path and remote name with your own. Answer `y` to
+replace the token and use the browser, then complete Google authorization.
+Keep PowerShell open until the command finishes so that `finally` can restart
+WinNAT. If the window is closed or interrupted before the service is restored,
+run `Start-Service -Name WinNat` in an administrator PowerShell window.
+
+If stopping WinNAT does not resolve the error, do not delete Windows port
+reservations blindly. After successful authorization, run the sync script
+again; do not delete the local index.
